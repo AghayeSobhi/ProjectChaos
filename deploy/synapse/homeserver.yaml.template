@@ -1,0 +1,111 @@
+# =============================================================================
+# Synapse — homeserver.yaml
+# Generated for Project Chaos. Secrets are loaded from environment via the
+# Synapse config-from-env mechanism (see start-up wrapper / docker entrypoint).
+#
+# Environment variables consumed (set in deploy/.env):
+#   SYNAPSE_SERVER_NAME
+#   SYNAPSE_DB_USER / SYNAPSE_DB_PASSWORD / SYNAPSE_DB_NAME
+#   SYNAPSE_REGISTRATION_SHARED_SECRET
+#   SYNAPSE_MACAROON_SECRET_KEY
+#   SYNAPSE_FORM_SECRET
+#   SYNAPSE_OIDC_CLIENT_ID / SYNAPSE_OIDC_CLIENT_SECRET
+#   DOMAIN
+# =============================================================================
+
+server_name: "${SYNAPSE_SERVER_NAME}"
+public_baseurl: "https://matrix.${DOMAIN}/"
+pid_file: /data/homeserver.pid
+web_client_location: "https://chat.${DOMAIN}/"
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    bind_addresses: ['0.0.0.0']
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: psycopg2
+  args:
+    user: "${SYNAPSE_DB_USER}"
+    password: "${SYNAPSE_DB_PASSWORD}"
+    database: "${SYNAPSE_DB_NAME}"
+    host: synapse-db
+    port: 5432
+    cp_min: 5
+    cp_max: 10
+
+log_config: "/data/log.config"
+
+media_store_path: /data/media_store
+max_upload_size: 50M
+max_avatar_size: 10M
+
+# Federation: enabled, but only with TLS-secured peers.
+federation_domain_whitelist: null   # null = all
+allow_public_rooms_over_federation: true
+allow_public_rooms_without_auth: true
+
+# Registration: closed to the public (force SSO via Authentik / admin tokens).
+enable_registration: false
+registration_requires_token: true
+registration_shared_secret: "${SYNAPSE_REGISTRATION_SHARED_SECRET}"
+
+# Rate limiting (sane defaults; tune up if you have high-traffic rooms).
+rc_login:
+  address:
+    per_second: 0.17
+    burst_count: 3
+  account:
+    per_second: 0.17
+    burst_count: 3
+
+# ---- OIDC: Authentik --------------------------------------------------------
+# Filled in once you create the OIDC provider in Authentik (see README).
+# If client_id is empty, OIDC login is effectively disabled and the section
+# is harmless.
+oidc_providers:
+  - idp_id: authentik
+    idp_name: "Project Chaos SSO"
+    idp_brand: "authentik"
+    discover: true
+    issuer: "https://auth.${DOMAIN}/application/o/synapse/"
+    client_id: "${SYNAPSE_OIDC_CLIENT_ID}"
+    client_secret: "${SYNAPSE_OIDC_CLIENT_SECRET}"
+    scopes:
+      - openid
+      - profile
+      - email
+    user_mapping_provider:
+      config:
+        localpart_template: "{{ user.preferred_username }}"
+        display_name_template: "{{ user.name|default(user.preferred_username) }}"
+        email_template: "{{ user.email }}"
+    backchannel_logout_enabled: true
+
+# Mapped on first login; lets users with the same email merge accounts.
+sso:
+  client_whitelist:
+    - "https://chat.${DOMAIN}/"
+    - "https://matrix.${DOMAIN}/"
+    - "https://auth.${DOMAIN}/"
+
+# Privacy / housekeeping
+report_stats: false
+suppress_key_server_warning: true
+trusted_key_servers:
+  - server_name: "matrix.org"
+
+# Required secrets
+macaroon_secret_key: "${SYNAPSE_MACAROON_SECRET_KEY}"
+form_secret: "${SYNAPSE_FORM_SECRET}"
+signing_key_path: "/data/${SYNAPSE_SERVER_NAME}.signing.key"
+
+# Retention / cleanup defaults — keep media for a year.
+media_retention:
+  local_media_lifetime: 365d
+  remote_media_lifetime: 30d

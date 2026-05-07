@@ -1,0 +1,299 @@
+# =============================================================================
+# Project Chaos — full stack
+#   - Caddy        : reverse proxy + automatic Let's Encrypt
+#   - BrowserQuest : the multiplayer game (gated by Authentik forward-auth)
+#   - Synapse      : Matrix homeserver (federation enabled)
+#   - Element      : Matrix web client
+#   - Authentik    : SSO / OIDC identity provider
+#   - Postgres x2  : data stores for Synapse and Authentik
+#   - Redis        : Authentik cache / task broker
+#   - Synapse-Admin: web UI for Matrix user management
+#   - Portainer    : container management
+#   - Prometheus   : metrics scraping
+#   - Grafana      : metrics dashboards
+#   - cAdvisor     : container metrics exporter
+#   - node-exporter: host metrics exporter
+# =============================================================================
+
+name: chaos
+
+x-restart: &restart
+  restart: unless-stopped
+
+networks:
+  edge:        # internet-facing (Caddy + public-side of services)
+  internal:    # private (db <-> app)
+    internal: false  # allow auth outpost callbacks; isolation via firewall
+
+volumes:
+  caddy_data:
+  caddy_config:
+  synapse_data:
+  synapse_pg_data:
+  authentik_pg_data:
+  authentik_redis_data:
+  authentik_media:
+  authentik_templates:
+  authentik_certs:
+  portainer_data:
+  prometheus_data:
+  grafana_data:
+
+services:
+  # ---------------------------------------------------------------- Caddy ----
+  caddy:
+    image: caddy:2.8-alpine
+    <<: *restart
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"     # HTTP/3
+      - "8448:8448"       # Matrix federation
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./landing:/srv/landing:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    networks: [edge, internal]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:80/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------- BrowserQuest --
+  browserquest:
+    build:
+      context: ./browserquest
+    image: chaos/browserquest:local
+    <<: *restart
+    expose:
+      - "8000"
+      - "8001"
+    networks: [internal]
+
+  # --------------------------------------------------------------- Synapse ---
+  synapse-db:
+    image: postgres:16-alpine
+    <<: *restart
+    environment:
+      POSTGRES_USER: ${SYNAPSE_DB_USER}
+      POSTGRES_PASSWORD: ${SYNAPSE_DB_PASSWORD}
+      POSTGRES_DB: ${SYNAPSE_DB_NAME}
+      # Synapse requires C locale on the DB.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - synapse_pg_data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SYNAPSE_DB_USER} -d ${SYNAPSE_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  synapse:
+    image: matrixdotorg/synapse:latest
+    <<: *restart
+    depends_on:
+      synapse-db:
+        condition: service_healthy
+    environment:
+      SYNAPSE_SERVER_NAME: ${SYNAPSE_SERVER_NAME}
+      SYNAPSE_REPORT_STATS: "no"
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      UID: "991"
+      GID: "991"
+    volumes:
+      - synapse_data:/data
+      - ./synapse/generated/homeserver.yaml:/data/homeserver.yaml:ro
+      - ./synapse/log.config:/data/log.config:ro
+    expose:
+      - "8008"   # client API
+      - "8448"   # federation
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "curl", "-fSs", "http://localhost:8008/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ----------------------------------------------------- Element web client --
+  element:
+    image: vectorim/element-web:latest
+    <<: *restart
+    volumes:
+      - ./element/config.json:/app/config.json:ro
+    expose:
+      - "80"
+    networks: [internal]
+
+  # --------------------------------------------------------- Synapse Admin --
+  synapse-admin:
+    image: awesometechnologies/synapse-admin:latest
+    <<: *restart
+    expose:
+      - "80"
+    networks: [internal]
+
+  # -------------------------------------------------------------- Authentik --
+  authentik-db:
+    image: postgres:16-alpine
+    <<: *restart
+    environment:
+      POSTGRES_USER: ${AUTHENTIK_PG_USER}
+      POSTGRES_PASSWORD: ${AUTHENTIK_PG_PASS}
+      POSTGRES_DB: ${AUTHENTIK_PG_DB}
+    volumes:
+      - authentik_pg_data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AUTHENTIK_PG_USER} -d ${AUTHENTIK_PG_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  authentik-redis:
+    image: redis:7-alpine
+    <<: *restart
+    command: --save 60 1 --loglevel warning
+    volumes:
+      - authentik_redis_data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2024.10
+    <<: *restart
+    command: server
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__USER: ${AUTHENTIK_PG_USER}
+      AUTHENTIK_POSTGRESQL__NAME: ${AUTHENTIK_PG_DB}
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_PG_PASS}
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD}
+      AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN}
+      AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL}
+      AUTHENTIK_DISABLE_UPDATE_CHECK: "false"
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    volumes:
+      - authentik_media:/media
+      - authentik_templates:/templates
+    expose:
+      - "9000"
+      - "9443"
+    networks: [internal]
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2024.10
+    <<: *restart
+    command: worker
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__USER: ${AUTHENTIK_PG_USER}
+      AUTHENTIK_POSTGRESQL__NAME: ${AUTHENTIK_PG_DB}
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_PG_PASS}
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - authentik_media:/media
+      - authentik_certs:/certs
+      - authentik_templates:/templates
+    networks: [internal]
+
+  # ------------------------------------------------------------- Portainer ---
+  portainer:
+    image: portainer/portainer-ce:latest
+    <<: *restart
+    command: -H unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    expose:
+      - "9000"
+    networks: [internal]
+
+  # ------------------------------------------------------------ Monitoring --
+  prometheus:
+    image: prom/prometheus:latest
+    <<: *restart
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    expose:
+      - "9090"
+    networks: [internal]
+
+  grafana:
+    image: grafana/grafana:latest
+    <<: *restart
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://grafana.${DOMAIN}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_COOKIE_SAMESITE: "lax"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    expose:
+      - "3000"
+    networks: [internal]
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    <<: *restart
+    privileged: true
+    devices: ["/dev/kmsg"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - "8080"
+    networks: [internal]
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    <<: *restart
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    pid: host
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host:ro,rslave
+    expose:
+      - "9100"
+    networks: [internal]
