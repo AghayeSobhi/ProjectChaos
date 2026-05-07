@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Project Chaos</title>
+	<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+	<header>
+		<h1>Project Chaos</h1>
+		<p class="tag">Game · Chat · Community</p>
+	</header>
+
+	<main>
+		<section class="cards">
+			<a class="card" href="https://game.tootmarikienemahk.store">
+				<h2>Play</h2>
+				<p>Jump into the world. Browser-based MMORPG. SSO required.</p>
+				<span class="cta">Launch BrowserQuest →</span>
+			</a>
+			<a class="card" href="https://chat.tootmarikienemahk.store">
+				<h2>Chat</h2>
+				<p>Federated Matrix chat. Voice, video, rooms, encryption.</p>
+				<span class="cta">Open Element →</span>
+			</a>
+			<a class="card" href="https://auth.tootmarikienemahk.store/if/user/">
+				<h2>Account</h2>
+				<p>One login for everything. Manage your profile and sessions.</p>
+				<span class="cta">Sign in →</span>
+			</a>
+		</section>
+
+		<section id="donate" class="donate">
+			<h2>Support the server</h2>
+			<p>If Project Chaos brings you joy, throw a coin to your sysadmin.</p>
+			<div id="wallets" class="wallets">
+				<!-- Populated from /donate/wallets.json so addresses are easy to edit. -->
+			</div>
+			<p class="note">
+				Edit <code>landing/donate/wallets.json</code> on the server to update or
+				add wallet addresses. Caddy serves them as-is — no rebuild needed.
+			</p>
+		</section>
+	</main>
+
+	<footer>
+		<p>
+			<a href="https://chat.tootmarikienemahk.store">Chat</a> ·
+			<a href="https://game.tootmarikienemahk.store">Game</a> ·
+			<a href="https://admin.tootmarikienemahk.store">Admin</a> ·
+			<a href="https://grafana.tootmarikienemahk.store">Status</a>
+		</p>
+	</footer>
+
+	<script src="/donate/donate.js" defer></script>
+</body>
+</html>

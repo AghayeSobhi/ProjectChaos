@@ -1,0 +1,16 @@
+[DEFAULT]
+bantime  = 1h
+findtime = 10m
+maxretry = 5
+backend  = systemd
+banaction = ufw
+
+[sshd]
+enabled = true
+port    = ssh
+mode    = aggressive
+
+[caddy-auth]
+enabled = false
+# Enable once you wire Caddy logs to /var/log/caddy/access.log; the matching
+# filter for HTTP 401/403 bursts is included in fail2ban 1.0+.

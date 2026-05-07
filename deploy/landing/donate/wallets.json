@@ -1,0 +1,22 @@
+[
+	{
+		"name": "Bitcoin",
+		"symbol": "BTC",
+		"address": "REPLACE_WITH_YOUR_BTC_ADDRESS"
+	},
+	{
+		"name": "Ethereum",
+		"symbol": "ETH",
+		"address": "REPLACE_WITH_YOUR_ETH_ADDRESS"
+	},
+	{
+		"name": "Monero",
+		"symbol": "XMR",
+		"address": "REPLACE_WITH_YOUR_XMR_ADDRESS"
+	},
+	{
+		"name": "Solana",
+		"symbol": "SOL",
+		"address": "REPLACE_WITH_YOUR_SOL_ADDRESS"
+	}
+]

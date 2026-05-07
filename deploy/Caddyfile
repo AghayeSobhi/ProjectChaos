@@ -1,0 +1,169 @@
+# =============================================================================
+# Project Chaos — Caddyfile
+# Subdomains:
+#   <DOMAIN>                  → static landing + Matrix .well-known
+#   game.<DOMAIN>             → BrowserQuest, gated by Authentik forward-auth
+#   matrix.<DOMAIN>           → Synapse client+federation API
+#   chat.<DOMAIN>             → Element web client
+#   auth.<DOMAIN>             → Authentik
+#   admin.<DOMAIN>            → Portainer
+#   grafana.<DOMAIN>          → Grafana
+#   synapse-admin.<DOMAIN>    → Synapse Admin UI
+# Federation listens on :8448 with TLS.
+# =============================================================================
+
+{
+	email {$ACME_EMAIL}
+	# Servers default to global ACME; you can pin issuer here if you want.
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+# ---- common snippets --------------------------------------------------------
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options    "nosniff"
+		X-Frame-Options           "SAMEORIGIN"
+		Referrer-Policy           "strict-origin-when-cross-origin"
+		Permissions-Policy        "geolocation=(), microphone=(), camera=()"
+		# Caddy adds Server: header by default; strip for less fingerprinting.
+		-Server
+	}
+}
+
+(authentik_outpost) {
+	# Authentik outpost callbacks must be reachable on every protected vhost.
+	route /outpost.goauthentik.io/* {
+		reverse_proxy authentik-server:9000
+	}
+}
+
+(forward_auth_authentik) {
+	forward_auth authentik-server:9000 {
+		uri /outpost.goauthentik.io/auth/caddy
+		copy_headers X-authentik-username X-authentik-groups X-authentik-email X-authentik-name X-authentik-uid X-authentik-jwt X-authentik-meta-jwks X-authentik-meta-outpost X-authentik-meta-provider X-authentik-meta-app X-authentik-meta-version
+		trusted_proxies private_ranges
+	}
+}
+
+# ---- apex landing + Matrix federation delegation ---------------------------
+
+{$DOMAIN}, www.{$DOMAIN} {
+	import security_headers
+
+	# Matrix server-server delegation — tells federating servers where the
+	# homeserver actually lives. Apex name remains tootmarikienemahk.store.
+	handle /.well-known/matrix/server {
+		header Content-Type application/json
+		header Access-Control-Allow-Origin *
+		respond `{"m.server": "matrix.{$DOMAIN}:443"}` 200
+	}
+
+	# Matrix client-server discovery — used by Element / mobile clients.
+	handle /.well-known/matrix/client {
+		header Content-Type application/json
+		header Access-Control-Allow-Origin *
+		respond `{"m.homeserver":{"base_url":"https://matrix.{$DOMAIN}"},"m.identity_server":{"base_url":"https://vector.im"}}` 200
+	}
+
+	# Health check used by Caddy's own healthcheck and uptime probes.
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Static landing page (game launcher + donation placeholder).
+	handle {
+		root * /srv/landing
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# ---- game.<DOMAIN>: BrowserQuest behind Authentik --------------------------
+
+game.{$DOMAIN} {
+	import security_headers
+	import authentik_outpost
+
+	# Anything not /outpost.* requires SSO.
+	@protected not path /outpost.goauthentik.io/*
+	handle @protected {
+		import forward_auth_authentik
+
+		# BrowserQuest splits HTTP (static client) and WS (game server) on
+		# different container ports. Route by Upgrade header.
+		@websocket {
+			header Connection *Upgrade*
+			header Upgrade websocket
+		}
+		handle @websocket {
+			reverse_proxy browserquest:8001
+		}
+		handle {
+			reverse_proxy browserquest:8000
+		}
+	}
+}
+
+# ---- matrix.<DOMAIN>: Synapse client + federation --------------------------
+
+matrix.{$DOMAIN} {
+	import security_headers
+	# Generous body size for media uploads.
+	request_body {
+		max_size 50MB
+	}
+	reverse_proxy synapse:8008 {
+		header_up X-Forwarded-For {remote}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# Federation listener — Synapse exposes both 8008 (client) and 8448 (federation)
+# with the same handler in newer versions; we route 8448 to the same backend.
+matrix.{$DOMAIN}:8448 {
+	import security_headers
+	reverse_proxy synapse:8008
+}
+
+# ---- chat.<DOMAIN>: Element web client -------------------------------------
+
+chat.{$DOMAIN} {
+	import security_headers
+	header {
+		# Element loves a strict CSP; this is a permissive but reasonable base.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:; connect-src 'self' https://matrix.{$DOMAIN} wss://matrix.{$DOMAIN} https://vector.im; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:;"
+	}
+	reverse_proxy element:80
+}
+
+# ---- auth.<DOMAIN>: Authentik ----------------------------------------------
+
+auth.{$DOMAIN} {
+	import security_headers
+	reverse_proxy authentik-server:9000
+}
+
+# ---- admin.<DOMAIN>: Portainer ---------------------------------------------
+
+admin.{$DOMAIN} {
+	import security_headers
+	reverse_proxy portainer:9000
+}
+
+# ---- synapse-admin.<DOMAIN> ------------------------------------------------
+
+synapse-admin.{$DOMAIN} {
+	import security_headers
+	reverse_proxy synapse-admin:80
+}
+
+# ---- grafana.<DOMAIN> ------------------------------------------------------
+
+grafana.{$DOMAIN} {
+	import security_headers
+	reverse_proxy grafana:3000
+}
