@@ -1,0 +1,56 @@
+# ═══════════════════════════════════════════════════════════════
+#  Fail2ban Main Configuration — VLESS VPN Server
+#  Applied by: deploy/scripts/06-install-fail2ban.sh
+# ═══════════════════════════════════════════════════════════════
+
+[DEFAULT]
+bantime        = 1h
+findtime       = 10m
+maxretry       = 5
+banaction      = iptables-multiport
+banaction_allports = iptables-allports
+action         = %(action_mwl)s
+backend        = auto
+usedns         = warn
+logencoding    = auto
+enabled        = false
+ignoreip       = 127.0.0.1/8 ::1
+
+# ─── SSH Protection ───────────────────────────────────────────
+[sshd]
+enabled   = true
+port      = ssh
+filter    = sshd
+logpath   = %(sshd_log)s
+backend   = %(sshd_backend)s
+maxretry  = 5
+bantime   = 2h
+
+[sshd-ddos]
+enabled   = true
+port      = ssh
+filter    = sshd-ddos
+logpath   = %(sshd_log)s
+backend   = %(sshd_backend)s
+maxretry  = 10
+bantime   = 24h
+findtime  = 60s
+
+# ─── 3x-ui Panel Protection ───────────────────────────────────
+[x-ui-panel]
+enabled   = true
+filter    = x-ui-panel
+logpath   = /var/log/x-ui-access.log
+           /var/log/x-ui.log
+maxretry  = 10
+bantime   = 1h
+findtime  = 5m
+
+# ─── Recidive (escalating bans) ───────────────────────────────
+[recidive]
+enabled   = true
+logpath   = /var/log/fail2ban.log
+banaction = iptables-allports
+bantime   = 1w
+findtime  = 1d
+maxretry  = 5
