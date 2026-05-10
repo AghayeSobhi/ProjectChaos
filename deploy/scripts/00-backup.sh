@@ -16,7 +16,8 @@ mkdir -p "$BACKUP_ROOT"
 backup_path() {
     local src="$1"
     if [[ -e "$src" ]]; then
-        local dest="$BACKUP_ROOT$(dirname "$src")"
+        local dest
+        dest="$BACKUP_ROOT$(dirname "$src")"
         mkdir -p "$dest"
         cp -a "$src" "$dest/" 2>/dev/null || true
         log "Backed up: $src"

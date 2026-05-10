@@ -10,6 +10,7 @@ source "$(dirname "$0")/_common.sh"
 section "Post-Installation Verification"
 
 SERVER_IP="193.111.236.69"
+export SERVER_IP
 PANEL_PORT=$(creds_get "PANEL_PORT"); PANEL_PORT="${PANEL_PORT:-2087}"
 PANEL_BASE_PATH=$(creds_get "PANEL_BASE_PATH"); PANEL_BASE_PATH="${PANEL_BASE_PATH:-/}"
 

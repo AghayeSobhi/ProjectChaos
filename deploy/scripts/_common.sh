@@ -23,6 +23,8 @@ SCRIPTS_DIR=""
 CONFIGS_DIR=""
 CREDS_FILE="/root/.vless-credentials"
 LOG_FILE="/var/log/vless-deploy.log"
+# exported so step scripts and sourced helpers can reference them
+export SCRIPTS_DIR CONFIGS_DIR CREDS_FILE LOG_FILE
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
