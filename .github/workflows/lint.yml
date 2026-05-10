@@ -1,0 +1,60 @@
+name: Shell Script Lint
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "deploy/**"
+      - ".github/workflows/lint.yml"
+  pull_request:
+    paths:
+      - "deploy/**"
+      - ".github/workflows/lint.yml"
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ShellCheck
+        run: sudo apt-get install -y shellcheck
+
+      - name: Lint all deploy scripts
+        run: |
+          echo "=== ShellCheck Results ==="
+          find deploy/scripts -name "*.sh" -print0 | sort -z | \
+            xargs -0 shellcheck \
+              --shell=bash \
+              --severity=warning \
+              --exclude=SC1091 \
+              --format=gcc
+          echo "=== deploy.sh ==="
+          shellcheck --shell=bash --severity=warning --exclude=SC1091 deploy/deploy.sh
+
+      - name: Verify scripts are executable
+        run: |
+          MISSING=()
+          while IFS= read -r -d '' f; do
+            [[ -x "$f" ]] || MISSING+=("$f")
+          done < <(find deploy/scripts -name "*.sh" -print0)
+          [[ -x "deploy/deploy.sh" ]] || MISSING+=("deploy/deploy.sh")
+          if [[ ${#MISSING[@]} -gt 0 ]]; then
+            echo "ERROR: These scripts are not executable:"
+            printf '  %s\n' "${MISSING[@]}"
+            exit 1
+          fi
+          echo "All scripts are executable."
+
+      - name: Check for hardcoded secrets patterns
+        run: |
+          echo "Scanning for accidental hardcoded secrets..."
+          # Fail if any script contains a hardcoded private key or password string
+          if grep -rn --include="*.sh" \
+               -E '(password|passwd|secret|private_key)\s*=\s*["'"'"'][^$({][^"'"'"']{8,}' \
+               deploy/scripts/ deploy/deploy.sh; then
+            echo "ERROR: Possible hardcoded credential found above."
+            exit 1
+          fi
+          echo "No hardcoded secrets detected."
